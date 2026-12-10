@@ -23,6 +23,9 @@ const homebargains = require('./stores/homebargains');
 
 const STORES = [homebargains, toytown, lloyds, boots, entertainer];
 
+// Stores that never get the @-tag "scan alert" (see runLoop).
+const NO_TAG_ALERT_STORES = new Set(['Boots', 'Home Bargains']);
+
 const MONITOR_WEBHOOK_URL   = process.env.MONITOR_WEBHOOK_URL       || '';
 const SCRAPESHEET_WEBHOOK   = process.env.SCRAPESHEET_WEBHOOK_URL   || '';
 const SCRAPESHEET_WEBHOOK_2 = process.env.SCRAPESHEET_WEBHOOK_URL_2 || '';
@@ -169,9 +172,10 @@ async function runLoop() {
       const durStr    = `${Math.floor(storeSecs / 60)}m ${storeSecs % 60}s`;
       await postStoreSummary(stats, durStr, delayMins, nextTimeFull);
 
-      // Boots is behind an Imperva bot wall (2026-11-16) and fails most runs; Gary asked for
-      // no @-tag alert for it. Its run summary card still shows the 🚫 blocked line.
-      if (stats.storeName === 'Boots') continue;
+      // Stores behind a bot wall that fail most runs: Gary asked for no @-tag alert for them.
+      // Boots = Imperva (2026-11-16), Home Bargains = Cloudflare (2026-12-10). Their run
+      // summary cards still show the 🚫 blocked line.
+      if (NO_TAG_ALERT_STORES.has(stats.storeName)) continue;
 
       if (stats.uniqueSeen === 0 || stats.pagesScraped === 0) {
         const reason = stats.blocked ? stats.blocked
