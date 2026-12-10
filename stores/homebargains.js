@@ -83,6 +83,8 @@ function loadUrls() {
 }
 
 // ===== FETCH =====
+const BLOCKED_REASON = 'blocked by Home Bargains bot protection (Cloudflare "Just a moment..." page)';
+
 async function fetchCategory(url) {
   const res = await fetch(url, {
     headers: {
@@ -93,6 +95,17 @@ async function fetchCategory(url) {
   });
 
   const html = await res.text();
+
+  // home.bargains sits behind Cloudflare. A bot check comes back as HTTP 403 with a
+  // "Just a moment..." challenge page (seen 2026-12-10 from Bisect and a home connection).
+  // Throw a tagged error so the scan stops and reports "blocked" instead of carrying on.
+  if (/<title>\s*Just a moment|cf-chl|challenge-platform|Attention Required! \| Cloudflare/i.test(html)) {
+    const err = new Error(`HTTP ${res.status} ${BLOCKED_REASON}`);
+    err.blocked = true;
+    throw err;
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
   const startIndex = html.indexOf('"productData":');
   if (startIndex === -1) { console.warn(`[${STORE_NAME}] No productData in ${url}`); return []; }
 
@@ -269,6 +282,9 @@ async function scan() {
   let totNew = 0, totPriceDrops = 0, totRestocks = 0, totOos = 0, totIgnored = 0, totPages = 0;
   const postQueue       = [];
   const categorySummary = [];
+  // Any URL that failed or came back empty means this run did not see the whole range,
+  // so the OOS pass below must not run (it would mark everything unseen as out of stock).
+  let incomplete = false, blocked = false;
 
   for (const url of urls) {
     const label = labelFromUrl(url);
@@ -280,11 +296,15 @@ async function scan() {
     } catch (err) {
       console.error(`[${STORE_NAME}] Fetch failed for ${url}: ${err.message}`);
       categorySummary.push({ label, new: 0, drops: 0, restocks: 0, pages: 0, seen: 0, error: true });
+      incomplete = true;
+      // Once the bot wall is up every further request gets the same page, so stop asking.
+      if (err.blocked) { blocked = true; break; }
       continue;
     }
 
     if (products.length === 0) {
-      categorySummary.push({ label, new: 0, drops: 0, restocks: 0, pages: 0, seen: 0, error: false });
+      categorySummary.push({ label, new: 0, drops: 0, restocks: 0, pages: 0, seen: 0, error: true });
+      incomplete = true;
       continue;
     }
 
@@ -344,8 +364,9 @@ async function scan() {
     categorySummary.push({ label, new: catNew, drops: catDrops, restocks: catRestocks, pages: 1, seen: products.length });
   }
 
-  // Mark OOS — only after all URLs are processed
-  for (const key of Object.keys(cache.items)) {
+  // Mark OOS — only after all URLs are processed, and only when every URL was read.
+  if (incomplete) console.warn(`[${STORE_NAME}] Scan incomplete${blocked ? ` (${BLOCKED_REASON})` : ''} — OOS marking skipped.`);
+  if (!incomplete) for (const key of Object.keys(cache.items)) {
     const it = cache.items[key];
     if (!seenThisRun.has(key) && it.status !== 'oos') {
       cache.items[key].status = 'oos';
@@ -377,6 +398,7 @@ async function scan() {
     coldStartPreviewSent: 0,
     categorySummary,
     totalCached,
+    blocked:              blocked ? BLOCKED_REASON : null,
     newCats:              [],
     missingCats:          [],
   };
