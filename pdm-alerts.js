@@ -1,7 +1,7 @@
 // pdm-alerts.js — shared across all PDM bots (same file copied into each repo).
-// Failure @-tag alerts go to their own Discord channel (PDM_ALERTS_WEBHOOK_URL) so
+// Failure @-tag alerts go to their own Discord channel (ERRORS_WEBHOOK_URL) so
 // they don't get buried in the busy run-summary channel. Each alert links back to
-// the run-summary message it relates to. If PDM_ALERTS_WEBHOOK_URL is not set,
+// the run-summary message it relates to. If ERRORS_WEBHOOK_URL is not set,
 // alerts fall back to whatever webhook the bot used before.
 
 const guildCache = new Map();
@@ -41,10 +41,10 @@ async function messageLink(webhookUrl, resOrJson) {
 }
 
 // Post a failure alert. `content` should already include the @-tag. `link` (optional)
-// is the run-summary message link. `fallbackUrl` is used when PDM_ALERTS_WEBHOOK_URL
+// is the run-summary message link. `fallbackUrl` is used when ERRORS_WEBHOOK_URL
 // is unset. Retries once on Discord 429.
 async function sendAlert(content, { link = null, fallbackUrl = '' } = {}) {
-  const url = process.env.PDM_ALERTS_WEBHOOK_URL || fallbackUrl;
+  const url = process.env.ERRORS_WEBHOOK_URL || fallbackUrl;
   if (!url) return false;
   let text = String(content);
   if (link) text += `\n🔗 Run summary: ${link}`;
