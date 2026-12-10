@@ -31,6 +31,8 @@ const SCRAPESHEET_WEBHOOK   = process.env.SCRAPESHEET_WEBHOOK_URL   || '';
 const SCRAPESHEET_WEBHOOK_2 = process.env.SCRAPESHEET_WEBHOOK_URL_2 || '';
 const ALERT_USER_ID         = process.env.DISCORD_ALERT_USER_ID     || '1064266465647276045';
 
+const { withWait, messageLink, sendAlert } = require('./pdm-alerts');
+
 const sleep   = ms => new Promise(r => setTimeout(r, ms));
 const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
@@ -64,8 +66,9 @@ async function sendStartStop(status) {
 }
 
 // ===== SCAN SUMMARY =====
+// Returns a jump link to the posted summary message (or null) for failure alerts.
 async function postStoreSummary(stats, scanDurStr, delayMins, nextTimeFull) {
-  if (!MONITOR_WEBHOOK_URL) return;
+  if (!MONITOR_WEBHOOK_URL) return null;
 
   const catChanges = [];
   if (stats.newCats?.length)     catChanges.push(`🆕 New categories: ${stats.newCats.map(c => c.name).join(', ')}`);
@@ -126,9 +129,9 @@ async function postStoreSummary(stats, scanDurStr, delayMins, nextTimeFull) {
       const form = new FormData();
       form.append('payload_json', JSON.stringify({ embeds: [embed] }));
       form.append('files[0]', new Blob([fs.readFileSync(logoFile)], { type: 'image/png' }), path.basename(logoFile));
-      res = await fetch(MONITOR_WEBHOOK_URL, { method: 'POST', body: form });
+      res = await fetch(withWait(MONITOR_WEBHOOK_URL), { method: 'POST', body: form });
     } else {
-      res = await fetch(MONITOR_WEBHOOK_URL, {
+      res = await fetch(withWait(MONITOR_WEBHOOK_URL), {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify({ embeds: [embed] }),
@@ -136,11 +139,13 @@ async function postStoreSummary(stats, scanDurStr, delayMins, nextTimeFull) {
     }
     if (res.ok) {
       console.log(`Posted run summary for ${stats.storeName}.`);
+      return await messageLink(MONITOR_WEBHOOK_URL, res);
     } else {
       const body = await res.text().catch(() => '');
       console.error(`Run summary post failed: HTTP ${res.status}`, body.slice(0, 300));
     }
   } catch (err) { console.error('Failed to post summary:', err.message); }
+  return null;
 }
 
 // ===== MAIN LOOP =====
@@ -165,12 +170,12 @@ async function runLoop() {
         stats = await store.scan();
       } catch (err) {
         console.error(`[${store.config.name}] Scan crashed:`, err.message, err.stack);
-        await sendMonitor(`⚠️ **${store.config.name}** scan crashed: ${err.message}`);
+        await sendAlert(`⚠️ <@${ALERT_USER_ID}> **${store.config.name}** scan crashed: ${err.message}`, { fallbackUrl: MONITOR_WEBHOOK_URL });
         continue;
       }
       const storeSecs = Math.round((Date.now() - storeStart) / 1000);
       const durStr    = `${Math.floor(storeSecs / 60)}m ${storeSecs % 60}s`;
-      await postStoreSummary(stats, durStr, delayMins, nextTimeFull);
+      const summaryLink = await postStoreSummary(stats, durStr, delayMins, nextTimeFull);
 
       // Stores behind a bot wall that fail most runs: Gary asked for no @-tag alert for them.
       // Boots = Imperva (2026-11-16), Home Bargains = Cloudflare (2026-12-10). Their run
@@ -180,7 +185,7 @@ async function runLoop() {
       if (stats.uniqueSeen === 0 || stats.pagesScraped === 0) {
         const reason = stats.blocked ? stats.blocked
           : stats.pagesScraped === 0 ? 'could not reach the site (0 pages scraped)' : 'scraped pages but found 0 products (parser may be broken)';
-        await sendMonitor(`⚠️ <@${ALERT_USER_ID}> **${stats.storeName}** scan alert — ${reason}.`);
+        await sendAlert(`⚠️ <@${ALERT_USER_ID}> **${stats.storeName}** scan alert — ${reason}.`, { link: summaryLink, fallbackUrl: MONITOR_WEBHOOK_URL });
       }
     }
 
